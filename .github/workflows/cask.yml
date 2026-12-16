@@ -59,6 +59,7 @@ jobs:
           brew audit --cask --online "$CASK"
 
       - name: Install, open, uninstall
+        timeout-minutes: 5
         if: github.event_name == 'push' || github.event_name == 'pull_request' || steps.bump.outputs.version
         run: |
           set -euo pipefail
@@ -69,12 +70,27 @@ jobs:
           [ "$installed" = "$version" ] || { echo "Installed $installed, not $version"; exit 1; }
           codesign --verify --deep --strict "$app"
           spctl --assess --type execute --verbose=2 "$app"
+          # A downloaded app waits for a click on Open, which nobody gives here.
+          xattr -dr com.apple.quarantine "$app"
           open "$app"
           sleep 15
           pgrep -f "$app/Contents/MacOS/"
           brew uninstall --cask --zap cross-clipboard
           [ ! -e "$app" ]
-          ! pgrep -f "$app/Contents/MacOS/"
+          if pgrep -f "$app/Contents/MacOS/"; then echo "Still running"; exit 1; fi
+
+      - name: Take over an app from the zip
+        if: github.event_name == 'push' || github.event_name == 'pull_request' || steps.bump.outputs.version
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          zip=$(brew --cache --cask "$CASK")
+          for option in --adopt --force; do
+            ditto -x -k "$zip" /Applications
+            brew install --cask "$option" "$CASK"
+            brew list --cask cross-clipboard
+            brew uninstall --cask cross-clipboard
+          done
 
       - name: Push the new version
         if: steps.bump.outputs.version
@@ -84,4 +100,4 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "cross-clipboard ${{ steps.bump.outputs.version }}" Casks/cross-clipboard.rb
-          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:main
+          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "HEAD:$GITHUB_REF_NAME"
