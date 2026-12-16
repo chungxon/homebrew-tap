@@ -1,0 +1,87 @@
+# Tests the cask on a push. Once a day, or when run by hand, it also moves
+# the cask to the latest release, and pushes that only if the tests pass.
+name: Cask
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: cask
+
+jobs:
+  cask:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
+      CASK: chungxon/tap/cross-clipboard
+      SOURCE: chungxon/cross-clipboard-release
+    steps:
+      - uses: Homebrew/actions/setup-homebrew@1f8e202ffddf94def7f42f6fa3a482e821489f9c # 2026.07.10.1
+        with:
+          stable: true
+
+      - name: Move to the latest release
+        id: bump
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          set -euo pipefail
+          cd "$(brew --repository chungxon/tap)"
+          file=Casks/cross-clipboard.rb
+          current=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$file")
+          latest=$(gh api "repos/$SOURCE/releases/latest" --jq '.tag_name | ltrimstr("v")')
+          [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Odd version: $latest"; exit 1; }
+          echo "cask $current, latest $latest"
+          if [ "$current" = "$latest" ]; then
+            exit 0
+          fi
+          sha=$(gh api "repos/$SOURCE/releases/latest" \
+            --jq ".assets[] | select(.name == \"Cross-Clipboard-$latest-macos-universal.zip\") | .digest | ltrimstr(\"sha256:\")")
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "No macOS zip in v$latest"; exit 1; }
+          sed -i '' -e "s/^  version \".*\"$/  version \"$latest\"/" -e "s/^  sha256 \".*\"$/  sha256 \"$sha\"/" "$file"
+          git diff
+          echo "version=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Check
+        if: github.event_name == 'push' || github.event_name == 'pull_request' || steps.bump.outputs.version
+        run: |
+          set -euo pipefail
+          brew trust --cask "$CASK"
+          brew style "$CASK"
+          brew audit --cask --online "$CASK"
+
+      - name: Install, open, uninstall
+        if: github.event_name == 'push' || github.event_name == 'pull_request' || steps.bump.outputs.version
+        run: |
+          set -euo pipefail
+          app="/Applications/Cross Clipboard.app"
+          version=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$(brew --repository chungxon/tap)/Casks/cross-clipboard.rb")
+          brew install --cask "$CASK"
+          installed=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)
+          [ "$installed" = "$version" ] || { echo "Installed $installed, not $version"; exit 1; }
+          codesign --verify --deep --strict "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          open "$app"
+          sleep 15
+          pgrep -f "$app/Contents/MacOS/"
+          brew uninstall --cask --zap cross-clipboard
+          [ ! -e "$app" ]
+          ! pgrep -f "$app/Contents/MacOS/"
+
+      - name: Push the new version
+        if: steps.bump.outputs.version
+        run: |
+          set -euo pipefail
+          cd "$(brew --repository chungxon/tap)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "cross-clipboard ${{ steps.bump.outputs.version }}" Casks/cross-clipboard.rb
+          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" HEAD:main
