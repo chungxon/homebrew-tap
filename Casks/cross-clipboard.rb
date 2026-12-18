@@ -1,6 +1,6 @@
 cask "cross-clipboard" do
-  version "1.1.3"
-  sha256 "5f6fc62d465760cad2f4aad13dd01d1e3d7d7a6036284723043e190f25ec7b14"
+  version "1.1.4"
+  sha256 "1339c937acfa21c3c25635cb936cdcd6156c72dbd2028e52739b661da5898ebf"
 
   url "https://github.com/chungxon/cross-clipboard-release/releases/download/v#{version}/Cross-Clipboard-#{version}-macos-universal.zip"
   name "Cross Clipboard"
