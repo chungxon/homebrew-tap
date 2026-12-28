@@ -5,7 +5,7 @@ cask "cross-clipboard" do
   url "https://github.com/chungxon/cross-clipboard-release/releases/download/v#{version}/Cross-Clipboard-#{version}-macos-universal.zip"
   name "Cross Clipboard"
   desc "End-to-end encrypted clipboard sync between devices"
-  homepage "https://crossclipboard.chungxon.dev/"
+  homepage "https://crossclipboard.com/"
 
   livecheck do
     url :url

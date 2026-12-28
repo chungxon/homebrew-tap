@@ -1,6 +1,6 @@
 # Homebrew tap
 
-[Cross Clipboard](https://crossclipboard.chungxon.dev/) for macOS 12 or later: what you copy, on your other devices, end-to-end encrypted.
+[Cross Clipboard](https://crossclipboard.com/) for macOS 12 or later: what you copy, on your other devices, end-to-end encrypted.
 
 ```sh
 brew install --cask chungxon/tap/cross-clipboard
