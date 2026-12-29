@@ -1,5 +1,5 @@
-# Tests the cask on a push. Once a day, or when run by hand, it also moves
-# the cask to the latest release, and pushes that only if the tests pass.
+# Tests each cask on a push. Once a day, or when run by hand, it also moves
+# each cask to its latest release, and pushes that only if its tests pass.
 name: Cask
 
 on:
@@ -18,12 +18,27 @@ concurrency: cask
 jobs:
   cask:
     runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - token: cross-clipboard
+            app: Cross Clipboard
+            source: chungxon/cross-clipboard-release
+            zip: Cross-Clipboard-VERSION-macos-universal.zip
+          - token: memstats
+            app: MemStats
+            source: sown-oss/MemStats
+            zip: MemStats-VERSION.zip
     timeout-minutes: 20
     env:
       GH_TOKEN: ${{ github.token }}
       HOMEBREW_GITHUB_API_TOKEN: ${{ github.token }}
-      CASK: chungxon/tap/cross-clipboard
-      SOURCE: chungxon/cross-clipboard-release
+      TOKEN: ${{ matrix.token }}
+      CASK: chungxon/tap/${{ matrix.token }}
+      APP: /Applications/${{ matrix.app }}.app
+      SOURCE: ${{ matrix.source }}
+      ZIP: ${{ matrix.zip }}
     steps:
       - uses: Homebrew/actions/setup-homebrew@1f8e202ffddf94def7f42f6fa3a482e821489f9c # 2026.07.10.1
         with:
@@ -35,7 +50,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$(brew --repository chungxon/tap)"
-          file=Casks/cross-clipboard.rb
+          file="Casks/$TOKEN.rb"
           current=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$file")
           latest=$(gh api "repos/$SOURCE/releases/latest" --jq '.tag_name | ltrimstr("v")')
           [[ "$latest" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Odd version: $latest"; exit 1; }
@@ -44,7 +59,7 @@ jobs:
             exit 0
           fi
           sha=$(gh api "repos/$SOURCE/releases/latest" \
-            --jq ".assets[] | select(.name == \"Cross-Clipboard-$latest-macos-universal.zip\") | .digest | ltrimstr(\"sha256:\")")
+            --jq ".assets[] | select(.name == \"${ZIP/VERSION/$latest}\") | .digest | ltrimstr(\"sha256:\")")
           [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "No macOS zip in v$latest"; exit 1; }
           sed -i '' -e "s/^  version \".*\"$/  version \"$latest\"/" -e "s/^  sha256 \".*\"$/  sha256 \"$sha\"/" "$file"
           git diff
@@ -63,8 +78,8 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'pull_request' || steps.bump.outputs.version
         run: |
           set -euo pipefail
-          app="/Applications/Cross Clipboard.app"
-          version=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$(brew --repository chungxon/tap)/Casks/cross-clipboard.rb")
+          app="$APP"
+          version=$(sed -n 's/^  version "\(.*\)"$/\1/p' "$(brew --repository chungxon/tap)/Casks/$TOKEN.rb")
           brew install --cask "$CASK"
           installed=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)
           [ "$installed" = "$version" ] || { echo "Installed $installed, not $version"; exit 1; }
@@ -75,7 +90,7 @@ jobs:
           open "$app"
           sleep 15
           pgrep -f "$app/Contents/MacOS/"
-          brew uninstall --cask --zap cross-clipboard
+          brew uninstall --cask --zap "$TOKEN"
           [ ! -e "$app" ]
           if pgrep -f "$app/Contents/MacOS/"; then echo "Still running"; exit 1; fi
 
@@ -88,8 +103,8 @@ jobs:
           for option in --adopt --force; do
             ditto -x -k "$zip" /Applications
             brew install --cask "$option" "$CASK"
-            brew list --cask cross-clipboard
-            brew uninstall --cask cross-clipboard
+            brew list --cask "$TOKEN"
+            brew uninstall --cask "$TOKEN"
           done
 
       - name: Push the new version
@@ -99,5 +114,9 @@ jobs:
           cd "$(brew --repository chungxon/tap)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "cross-clipboard ${{ steps.bump.outputs.version }}" Casks/cross-clipboard.rb
-          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" "HEAD:$GITHUB_REF_NAME"
+          git commit -m "$TOKEN ${{ steps.bump.outputs.version }}" "Casks/$TOKEN.rb"
+          remote="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY"
+          # The other cask's job may have pushed first.
+          git fetch "$remote" "$GITHUB_REF_NAME"
+          git rebase FETCH_HEAD
+          git push "$remote" "HEAD:$GITHUB_REF_NAME"
